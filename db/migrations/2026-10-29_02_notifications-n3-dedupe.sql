@@ -60,3 +60,14 @@ SET @sql = (
      AND INDEX_NAME   = 'uniq_notify_dedupe'
 );
 PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
+
+-- -----------------------------------------------------------------------------
+-- VERIFICATION - must print PASS. If it prints FAIL, STOP: do not deploy code.
+-- -----------------------------------------------------------------------------
+SELECT CASE WHEN
+    (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+       AND TABLE_NAME='tbl_notification_outbox' AND COLUMN_NAME='dedupe_key') = 1
+    AND (SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+       AND TABLE_NAME='tbl_notification_outbox' AND INDEX_NAME='uniq_notify_dedupe'
+       AND NON_UNIQUE = 0) = 1
+  THEN 'PASS' ELSE 'FAIL' END AS result;

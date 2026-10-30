@@ -97,4 +97,30 @@ SELECT '2026-10-29_01_notifications-n1', CASE WHEN
     (SELECT COUNT(*) FROM tbl_modules WHERE module_key LIKE 'notif%') = 7
     AND (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
           AND TABLE_NAME IN ('tbl_notification_rules','tbl_notification_recipients','tbl_notification_outbox')) = 3
+  THEN 'APPLIED' ELSE 'MISSING' END
+UNION ALL
+SELECT '2026-10-29_02_notifications-n3-dedupe', CASE WHEN
+    (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+          AND TABLE_NAME='tbl_notification_outbox' AND COLUMN_NAME='dedupe_key') = 1
+    AND (SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+          AND TABLE_NAME='tbl_notification_outbox' AND INDEX_NAME='uniq_notify_dedupe') = 1
+  THEN 'APPLIED' ELSE 'MISSING' END
+UNION ALL
+SELECT '2026-10-29_03_notifications-n5-ack', CASE WHEN
+    (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
+          AND TABLE_NAME='tbl_notification_acks') = 1
+    AND (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+          AND TABLE_NAME='tbl_notification_outbox' AND COLUMN_NAME='ack_group') = 1
+  THEN 'APPLIED' ELSE 'MISSING' END
+UNION ALL
+SELECT '2026-10-29_04_notifications-n5-escalation', CASE WHEN
+    (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+          AND TABLE_NAME='tbl_notification_rules' AND COLUMN_NAME='escalate_after_minutes') = 1
+    AND (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+          AND TABLE_NAME='tbl_notification_outbox' AND COLUMN_NAME='escalation_tier') = 1
+  THEN 'APPLIED' ELSE 'MISSING' END
+UNION ALL
+SELECT '2026-10-29_05_notifications-n5-digests', CASE WHEN
+    (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+          AND TABLE_NAME='tbl_outlets' AND COLUMN_NAME='eod_closing_time') = 1
   THEN 'APPLIED' ELSE 'MISSING' END;

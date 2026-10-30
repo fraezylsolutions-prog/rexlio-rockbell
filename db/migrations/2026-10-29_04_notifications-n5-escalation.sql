@@ -63,3 +63,18 @@ SET @sql = (
      AND INDEX_NAME = 'idx_notify_ladder'
 );
 PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
+
+-- -----------------------------------------------------------------------------
+-- VERIFICATION - must print PASS. If it prints FAIL, STOP: do not deploy code.
+-- Also checks the DEFAULT is 0, because 0 means "no ladder" and every rule that
+-- already exists must keep notifying everybody at once.
+-- -----------------------------------------------------------------------------
+SELECT CASE WHEN
+    (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+       AND TABLE_NAME='tbl_notification_rules' AND COLUMN_NAME='escalate_after_minutes'
+       AND COLUMN_DEFAULT = '0') = 1
+    AND (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+       AND TABLE_NAME='tbl_notification_outbox' AND COLUMN_NAME='escalation_tier'
+       AND COLUMN_DEFAULT = '0') = 1
+    AND (SELECT COUNT(*) FROM tbl_notification_rules WHERE escalate_after_minutes <> 0) = 0
+  THEN 'PASS' ELSE 'FAIL' END AS result;

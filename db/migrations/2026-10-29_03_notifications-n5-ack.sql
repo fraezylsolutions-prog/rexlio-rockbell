@@ -84,3 +84,16 @@ CREATE TABLE IF NOT EXISTS `tbl_notification_acks` (
   KEY `idx_notify_ack_group` (`ack_group`),
   KEY `idx_notify_ack_expiry` (`expires_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- -----------------------------------------------------------------------------
+-- VERIFICATION - must print PASS. If it prints FAIL, STOP: do not deploy code.
+-- -----------------------------------------------------------------------------
+SELECT CASE WHEN
+    (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
+       AND TABLE_NAME='tbl_notification_acks') = 1
+    AND (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+       AND TABLE_NAME='tbl_notification_outbox' AND COLUMN_NAME='ack_group') = 1
+    AND (SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+       AND TABLE_NAME='tbl_notification_acks' AND INDEX_NAME='uniq_notify_ack_token'
+       AND NON_UNIQUE = 0) = 1
+  THEN 'PASS' ELSE 'FAIL' END AS result;

@@ -30,3 +30,15 @@ SET @sql = (
      AND COLUMN_NAME = 'eod_closing_time'
 );
 PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
+
+-- -----------------------------------------------------------------------------
+-- VERIFICATION - must print PASS. If it prints FAIL, STOP: do not deploy code.
+-- NULL means "no end-of-day digest for this outlet", so every outlet must still
+-- be NULL immediately after the migration: it is opt-in, per outlet.
+-- -----------------------------------------------------------------------------
+SELECT CASE WHEN
+    (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+       AND TABLE_NAME='tbl_outlets' AND COLUMN_NAME='eod_closing_time'
+       AND IS_NULLABLE='YES' AND COLUMN_DEFAULT IS NULL) = 1
+    AND (SELECT COUNT(*) FROM tbl_outlets WHERE eod_closing_time IS NOT NULL) = 0
+  THEN 'PASS' ELSE 'FAIL' END AS result;

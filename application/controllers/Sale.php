@@ -2916,13 +2916,22 @@ We hope to see you again!";
 
                                Keyed on random_code rather than the order number:
                                random_code is per order and never changes, while the
-                               number can be reassigned by the clash guard. Orders
-                               placed before random_code existed fall back to the
-                               number, which is the best identity they have. */
+                               number can be reassigned by the clash guard.
+
+                               THE FALLBACK IS THE SALE ROW ID, NOT THE ORDER
+                               NUMBER. An order placed before random_code existed
+                               has no per-order identity, and sale_no is not one:
+                               on 30 Oct at the VIP Bar three open orders shared a
+                               sale_no with completed sales. Two such orders
+                               completing without a random_code would have built
+                               the SAME key, and the second customer would have
+                               got no receipt at all - the dedupe silently
+                               deciding it had already sent one. tbl_sales.id is
+                               unique by construction, so it cannot collide. */
                             'dedupe_key' => 'receipt:' . (
                                 trim((string) $data['random_code']) !== ''
                                     ? 'rc:' . $data['random_code']
-                                    : 'no:' . $sale_no
+                                    : 'id:' . (int) $sales_id
                             ),
                         ));
                         if(!$ir_queued){

@@ -5100,28 +5100,48 @@ if (!function_exists('irDeviceTagFromId')) {
     }
 }
 
+if (!function_exists('irSaleNoClash')) {
+    /**
+     * Classify a sale-number collision. One of:
+     *
+     *   'none'      no existing row under this number - carry on
+     *   'already'   the SAME order: both codes present and equal
+     *   'conflict'  a DIFFERENT order: both codes present and different
+     *   'unsafe'    identity cannot be proved, because a code is missing
+     *
+     * 'unsafe' is the case the old guard got wrong. It treated a missing
+     * random_code as "no conflict", so precisely the rows it could say least
+     * about went straight through, and push_online took its UPDATE branch onto
+     * whatever completed sale happened to hold that number. "We cannot tell
+     * whether this is the same order" must not mean "assume it is" when being
+     * wrong overwrites a sale that has taken money. Callers treat it as a
+     * conflict: the till renumbers and both orders survive.
+     *
+     * @param object|null $existing_row  a tbl_kitchen_sales or tbl_sales row
+     * @param string $posted_random_code
+     * @return string
+     */
+    function irSaleNoClash($existing_row, $posted_random_code) {
+        if (!$existing_row) { return 'none'; }
+        $existing = isset($existing_row->random_code) ? trim((string) $existing_row->random_code) : '';
+        $posted   = trim((string) $posted_random_code);
+        if ($existing === '' || $posted === '') { return 'unsafe'; }
+        return ($existing === $posted) ? 'already' : 'conflict';
+    }
+}
+
 if (!function_exists('irIsSaleNoConflict')) {
     /**
-     * TRUE when an existing row carries this sale number but belongs to a
-     * DIFFERENT order. Every order carries a 15-character random_code from the
-     * moment it is created, so two rows with the same number and different
-     * codes are two orders that collided on numbering (two tills, same tag).
-     * Rows without a random_code (very old data) are never treated as a
-     * conflict, so nothing that works today stops working.
+     * TRUE when an existing row carries this sale number and must not be
+     * written over - a different order, or one whose identity cannot be proved.
+     * Thin wrapper on irSaleNoClash(); kept so existing callers read the same.
      * @param object|null $existing_row
      * @param string $posted_random_code
      * @return bool
      */
     function irIsSaleNoConflict($existing_row, $posted_random_code) {
-        if (!$existing_row || !isset($existing_row->random_code)) {
-            return FALSE;
-        }
-        $existing_code = trim((string) $existing_row->random_code);
-        $posted_code = trim((string) $posted_random_code);
-        if ($existing_code === '' || $posted_code === '') {
-            return FALSE;
-        }
-        return $existing_code !== $posted_code;
+        $state = irSaleNoClash($existing_row, $posted_random_code);
+        return ($state === 'conflict' || $state === 'unsafe');
     }
 }
 

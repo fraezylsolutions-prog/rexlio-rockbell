@@ -1475,6 +1475,39 @@ class Sale extends Cl_Controller {
             //this number and a different code is a different order. Refuse; the
             //browser renumbers and re-sends (irRecoverSaleNoConflict in the POS JS).
             $posted_random_code = isset($order_details->random_code) ? $order_details->random_code : '';
+
+            /* The number has to be checked against COMPLETED sales too, not
+               only against open orders. This guard used to look at
+               tbl_kitchen_sales alone, so a number already belonging to a
+               finished, paid sale in tbl_sales looked free: the order was
+               accepted, and push_online later found that completed sale by
+               number and updated it. That is the 30 Oct VIP Bar clash - three
+               open orders carrying numbers that completed sales already held,
+               with different random_codes in both tables. */
+            $ir_completed = getSaleDetailsBySaleNo($sale_no);
+            $ir_done = irSaleNoClash($ir_completed, $posted_random_code);
+            if($ir_done === 'already'){
+                /* The same order, already completed. Not an error and not
+                   something to renumber: the till is re-sending a copy it
+                   still holds. Tell it so it can drop that copy instead of
+                   retrying for ever. */
+                $return_data = array();
+                $return_data['invoice_status'] = '1';
+                $return_data['already_completed'] = '1';
+                $return_data['sale_no'] = $sale_no;
+                $return_data['invoice_msg'] = lang('sale_already_completed');
+                echo json_encode($return_data);
+                return;
+            }
+            if($ir_done === 'conflict' || $ir_done === 'unsafe'){
+                $return_data = array();
+                $return_data['invoice_status'] = '1';
+                $return_data['sale_no_conflict'] = '1';
+                $return_data['invoice_msg'] = lang('sale_no_conflict');
+                echo json_encode($return_data);
+                return;
+            }
+
             if(irIsSaleNoConflict($sale_d, $posted_random_code)){
                 $return_data = array();
                 $return_data['invoice_status'] = '1';
@@ -2473,12 +2506,20 @@ class Sale extends Cl_Controller {
         //browser keeps the sale queued and shows one error for it; see
         //update_online_push() / irNoteCompletionConflict() in the POS JS.
         $posted_random_code = isset($order_details->random_code) ? $order_details->random_code : '';
-        if(irIsSaleNoConflict($check_existing, $posted_random_code)){
+        $ir_clash = irSaleNoClash($check_existing, $posted_random_code);
+        if($ir_clash === 'conflict' || $ir_clash === 'unsafe'){
             echo 'SALE_NO_CONFLICT';
             return;
         }
 
-        if(isset($check_existing) && $check_existing){
+        /* THE UPDATE BRANCH IS REACHABLE ONLY ON A PROVEN-SAME ORDER.
+           This used to set $sale_id whenever ANY row carried the number, so an
+           order whose random_code was missing - which the old guard waved
+           through - was written straight over the completed sale holding that
+           number, taking its payment rows and totals with it. Only 'already'
+           (both codes present and equal) may update now; anything else has
+           already returned above. */
+        if($ir_clash === 'already' && isset($check_existing) && $check_existing){
             $sale_id = $check_existing->id;
         }
         $data = array();
@@ -4499,8 +4540,27 @@ We hope to see you again!";
             echo json_encode($out);
             return;
         }
+        /* Scoped by COMPANY as well as outlet. Outlet alone is not enough: outlet
+           ids are per company, so on a multi-company install a number could
+           resolve to another company's order that happened to share an id. */
+        if((int) $row->company_id !== (int) $this->session->userdata('company_id')){
+            $out['reason'] = 'company';
+            echo json_encode($out);
+            return;
+        }
         if((int) $row->outlet_id !== (int) $this->session->userdata('outlet_id')){
             $out['reason'] = 'outlet';
+            echo json_encode($out);
+            return;
+        }
+        /* And the right ORDER, not merely the right number. When the till sends
+           the random_code of the copy it is holding, it must match the row it
+           is about to be handed - otherwise, after a numbering clash, a till
+           could adopt the other till's order. Tills that do not send one are
+           unaffected, which keeps older clients working. */
+        $ir_adopt_code = trim((string) $this->input->post('random_code'));
+        if($ir_adopt_code !== '' && irSaleNoClash($row, $ir_adopt_code) !== 'already'){
+            $out['reason'] = 'mismatch';
             echo json_encode($out);
             return;
         }

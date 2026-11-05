@@ -2500,3 +2500,6 @@ $lang['notify_heartbeat_empty']      = 'Blank - no heartbeat. Nothing outside th
 $lang['notify_heartbeat_hint']       = 'Optional. The worker fetches this URL on every run, so an outside monitor can raise the alarm when the pings stop. Any service that accepts a plain GET works. Only the fact that the worker ran leaves this server - no order, customer or money data.';
 $lang['notify_heartbeat_on']         = 'Set. The worker pings this on every run.';
 $lang['notify_heartbeat_clear']      = 'Delete the heartbeat URL (turns the heartbeat off)';
+
+/* Order numbering: a re-sent order that has already been completed */
+$lang['sale_already_completed'] = 'This order has already been completed and invoiced. The copy on this till has been cleared.';

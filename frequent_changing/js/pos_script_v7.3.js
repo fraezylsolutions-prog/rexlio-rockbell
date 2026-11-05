@@ -1816,7 +1816,14 @@ if (window.jQuery) { window.jQuery.fx.off = true; }
               },
               success: function (data) {
                 if(data.invoice_status){
-                    if(data.sale_no_conflict){
+                    if(data.already_completed){
+                        /* The server says this EXACT order - same random_code -
+                           has already been completed and invoiced. Renumbering
+                           would create a duplicate of a sale that has taken
+                           money, and retrying would never stop. Drop the local
+                           copy and tell the operator once. */
+                        irForgetCompletedOrder(sale_no, data.invoice_msg);
+                    }else if(data.sale_no_conflict){
                         irRecoverSaleNoConflict(sale_no, order_object, is_self_order, is_print);
                     }else if(data.stale_version){
                         irApplyServerCopy(data.sale_no, data.self_order_content, data.version, data.invoice_msg, true);
@@ -2394,6 +2401,27 @@ if (window.jQuery) { window.jQuery.fx.off = true; }
       }
       function irKitchenPendingRefused(sale_no){
           irSetKitchenFlag(sale_no, {kitchen_pending: 2}, null);
+      }
+      /* The server has told us this order is already completed and invoiced -
+         same random_code, so it is this order and not a numbering collision.
+         Remove the local copy so nothing re-sends it, and say so once. Without
+         this the till would keep posting an order the server will keep
+         refusing, which is how a queue that never drains starts. */
+      function irForgetCompletedOrder(sale_no, message){
+          toastr['warning'](message || "This order was already completed. The copy on this till has been cleared.", '');
+          if(typeof db === "undefined" || !db){ return; }
+          let store = db.transaction(['sales'], "readwrite").objectStore("sales");
+          store.openCursor().onsuccess = function(event){
+              let cursor = event.target.result;
+              if(cursor){
+                  if(cursor.value.sale_no == sale_no){
+                      db.transaction("sales", "readwrite").objectStore("sales").delete(cursor.key);
+                  }
+                  cursor.continue();
+                  return;
+              }
+              displayOrderList();
+          };
       }
       var ir_kitchen_sync_busy = false;
       function irPushPendingKitchen(){

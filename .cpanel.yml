@@ -77,6 +77,7 @@ deployment:
       --exclude 'application/cache/'
       --exclude 'db/'
       --exclude 'doc/'
+      --exclude 'tests/'
       --exclude '_temp/'
       ./ "$DEPLOYPATH"
     # rsync -a with a trailing slash also copies the SOURCE directory's own mode onto

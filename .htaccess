@@ -9,6 +9,11 @@ RewriteRule ^(.*)$ index.php?/$1 [L]
 # an <img> served cross-origin) would not. .jfif is plain JPEG data.
 AddType image/jpeg .jfif
 
+# Apache has no mapping for .webmanifest either. Served as the wrong type the
+# browser ignores the manifest, and the only symptom is that "Install app"
+# never appears - with nothing in any console to say why.
+AddType application/manifest+json .webmanifest
+
 # -----------------------------------------------------------------------------
 # Folders that must never be on the web.
 #

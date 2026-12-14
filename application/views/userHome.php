@@ -71,6 +71,18 @@
     <link rel="stylesheet" href="<?php echo base_url(); ?>assets/plugins/perfect-scrollbar/dist/perfect-scrollbar.css?v=7.5">
     <!-- Favicon -->
     <link rel="shortcut icon" href="<?php echo escape_output($favicon) ?>" type="image/x-icon">
+
+    <?php /* Installable app (PWA). The manifest sits at the application root and
+           uses RELATIVE paths throughout, so the same file works for a site
+           served from a docroot (goloviana.fraezyl.com/) and one served from a
+           folder (localhost/rexlio/) without being generated per site. */ ?>
+    <link rel="manifest" href="<?php echo base_url(); ?>manifest.webmanifest">
+    <meta name="theme-color" content="#4C8DFF">
+    <?php /* iOS ignores the manifest icons and reads these instead. */ ?>
+    <link rel="apple-touch-icon" href="<?php echo base_url(); ?>images/pwa-192.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="Rexlio">
     <!-- Theme style -->
     <link rel="stylesheet" href="<?php echo base_url(); ?>assets/dist/css/AdminLTE.css?v=7.5">
     <link rel="stylesheet" href="<?php echo base_url(); ?>assets/dist/css/custom/userHome.css?v=7.5">
@@ -1256,6 +1268,7 @@ endif;
     <script src="<?php echo base_url(); ?>frequent_changing/js/new_ui_design.js?v=7.5"></script>
 <script src="<?php echo base_url(); ?>frequent_changing/js/rexlio_theme.js?v=7.6.9"></script>
 <script src="<?php echo base_url(); ?>frequent_changing/js/rexlio_notify.js?v=1.0.0"></script>
+<script src="<?php echo base_url(); ?>frequent_changing/js/rexlio_pwa.js?v=1.0.0"></script>
 </body>
 
 </html>

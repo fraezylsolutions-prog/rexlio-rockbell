@@ -79,3 +79,24 @@ put it back afterwards. Apache's opcache revalidates every 2 seconds, so for a
 moment after a suite finishes a web request can still be served against
 `rexlio_scratch`. If a browser check straight after a suite run shows the wrong
 data, wait two seconds and reload - nothing is broken.
+
+## Two traps when testing a signed-in page by hand
+
+Both of these cost an hour today and neither announces itself.
+
+**The suite leaves Apache pointed at the scratch database.** `run_channels.sh`
+and `run_order_path.sh` swap `application/config/database.php` to
+`rexlio_scratch` and restore it when they finish. Apache's opcache keeps the
+swapped copy for longer than the documented two seconds - long enough that a
+page fetched minutes later still reads `rexlio_scratch`. The symptom is not an
+error: a minted session row in `rexlio` is simply not found, CI decides nobody
+is signed in, and the page answers `307 -> Authentication/index.html` with an
+empty body, which reads exactly like a fatal. If it has already happened, every
+module switch on the page renders OFF, because the scratch database has them
+all off - that is the tell. `touch application/config/database.php` bumps the
+mtime and forces the revalidation.
+
+**Use `localhost`, not `127.0.0.1`.** The vhost is bound to the name. Fetching
+`http://127.0.0.1/rexlio/...` reaches Apache's default vhost and serves
+WampServer's own homepage with a 200 - `<title>localhost</title>`, about 7 KB,
+no Rexlio in it at all. It looks like the application returned a stub page.

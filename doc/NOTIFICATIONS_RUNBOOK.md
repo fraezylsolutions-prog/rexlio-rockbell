@@ -56,13 +56,13 @@ build than the site runs.
 Pick the one matching cPanel → **Select PHP Version** (8.3 → `ea-php83`) and
 confirm it:
 
-    /opt/cpanel/ea-php83/root/usr/bin/php -v
+    /usr/local/bin/php -v
 
 ## 3. Add the cron entry — Goloviana
 
 cPanel → **Cron Jobs**, Common Settings "Once Per Minute". One line:
 
-    * * * * * RTD_CLI_HOST=goloviana.fraezyl.com RTD_CLI_PATH=/ /opt/cpanel/ea-php83/root/usr/bin/php /home/citytjgo/goloviana.fraezyl.com/cli.php notification_worker run >/dev/null 2>&1
+    * * * * * RTD_CLI_HOST=goloviana.fraezyl.com RTD_CLI_PATH=/ /usr/local/bin/php /home/citytjgo/goloviana.fraezyl.com/cli.php notification_worker run >/dev/null 2>&1
 
 In the cPanel form the five `* * * * *` fields are separate boxes, so paste only
 the part from `RTD_CLI_HOST=` onwards into the Command box.
@@ -144,7 +144,7 @@ Detail, once messages start flowing:
 A state summary, which warns by itself when anything has been pending over an
 hour **and says whether the digests can run at all**:
 
-    /opt/cpanel/ea-php83/root/usr/bin/php /home/citytjgo/goloviana.fraezyl.com/cli.php notification_worker status
+    /usr/local/bin/php /home/citytjgo/goloviana.fraezyl.com/cli.php notification_worker status
 
 Look for these two lines near the end:
 
@@ -177,7 +177,7 @@ If you would rather the send loop never touched this at all, drop
 `RTD_CLI_PATH` from the minute-by-minute line and give the digests their own,
 hourly:
 
-    0 * * * * RTD_CLI_HOST=goloviana.fraezyl.com RTD_CLI_PATH=/ /opt/cpanel/ea-php83/root/usr/bin/php /home/citytjgo/goloviana.fraezyl.com/cli.php notification_worker digests >/dev/null 2>&1
+    0 * * * * RTD_CLI_HOST=goloviana.fraezyl.com RTD_CLI_PATH=/ /usr/local/bin/php /home/citytjgo/goloviana.fraezyl.com/cli.php notification_worker digests >/dev/null 2>&1
 
 Running them from both places is harmless — the dedupe key still allows only
 one digest per outlet per day.
@@ -232,3 +232,28 @@ In this order:
 4. The worker log for the day gives the provider's own refusal text. A
    provider returning HTTP 200 with a refusal in the body is recorded as
    **failed**, not sent.
+
+
+## Corrections from the first live deploy (2026-12-14)
+
+Three things in this runbook were wrong, found by deploying it for real.
+
+**The PHP path.** `/opt/cpanel/ea-php83/root/usr/bin/php` does not exist on
+business126.web-hosting.com. `/opt/cpanel/ea-php83` is there but holds no
+binary at that path. The working one is `/usr/local/bin/php`, which is PHP
+8.3.37 - still an absolute path, so the rule about never using a bare `php`
+in cron is kept. Every command above has been corrected.
+
+**Live is MariaDB, not MySQL.** 11.4.13-MariaDB against MySQL 8.4 on the
+development box. This is not cosmetic: MariaDB reports `COLUMN_DEFAULT` as
+the string `NULL` for a nullable column with no default, where MySQL reports
+a real SQL NULL. Migration 2026-10-29_05 checked `COLUMN_DEFAULT IS NULL`,
+passed on every local run, and failed on live - after correctly adding the
+column. Any new migration that inspects a default must accept both.
+
+**The Deployment Manager has its own exclude list**, separate from
+`.cpanel.yml`, in `app/lib/ops.php` (`fd_rsync_excludes`). `.cpanel.yml`
+excluded `tests/`; that list did not, so the first deploy copied the whole
+test harness to the docroot. Nothing was reachable - the `.htaccess`
+hardening in the same deploy returns 404 for `/tests/` - but the files are
+still sitting there. Both lists must be kept in step.

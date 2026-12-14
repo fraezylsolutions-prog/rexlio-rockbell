@@ -53,3 +53,29 @@ They are the ones that have actually gone wrong:
 | `push_retry_same_code_updates` | the legitimate retry still working |
 | `adoption_scoped` | adopting another company's or another order's row |
 | `hooks_still_fire` | the notification hooks surviving all of the above |
+
+## The channel suite
+
+    bash tests/run_channels.sh
+
+Covers the in-app bell and browser push: the master switch, per-channel
+switches, role and permission targeting, the bell row, dedupe across till
+retries, VAPID key generation, the JWT it signs, and what happens when a
+browser unsubscribes. Expect `27 passed, 0 failed`.
+
+| Scenario | What it would have caught |
+|---|---|
+| master off queues nothing | a channel switch overriding the master switch |
+| addressed to a user id | the bell being handed an email address it cannot use |
+| three retries, one alert | the till's 7-second re-post alerting the owner per retry |
+| raw 64-byte R\|\|S signature | a DER signature, which every push server answers with a bare 401 |
+| key pair not regenerated | a new key pair per call, silently unsubscribing every browser |
+| a retired browser | a dead endpoint retried for ever, filling the queue |
+
+### One trap when running these locally
+
+Both suites repoint `application/config/database.php` at `rexlio_scratch` and
+put it back afterwards. Apache's opcache revalidates every 2 seconds, so for a
+moment after a suite finishes a web request can still be served against
+`rexlio_scratch`. If a browser check straight after a suite run shows the wrong
+data, wait two seconds and reload - nothing is broken.

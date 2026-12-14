@@ -344,6 +344,23 @@
                                      function_access list, which is built from tbl_access at login, so
                                      they stay hidden until the permission row exists in the database.
                                      The controller still gates the route itself via checkAccess(). */
+                                if (TRUE): ?>
+                                <li class="dropdown user user-menu ir-bell-li">
+                                    <a href="#" class="new-btn ir-bell-btn" data-bs-toggle="dropdown" aria-expanded="false"
+                                       data-bs-placement="bottom" title="Notifications"
+                                       style="width:34px;min-width:34px;height:34px;padding:0;display:inline-flex;align-items:center;justify-content:center;position:relative;">
+                                        <i data-feather="bell"></i>
+                                        <span class="ir-bell-count" style="display:none;position:absolute;top:-2px;right:-2px;min-width:16px;height:16px;line-height:16px;padding:0 4px;border-radius:8px;background:#e53935;color:#fff;font-size:10px;font-weight:700;text-align:center;"></span>
+                                    </a>
+                                    <ul class="dropdown-menu dropdown-menu-end ir-bell-menu" style="width:340px;max-height:420px;overflow-y:auto;padding:0;">
+                                        <li style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid rgba(0,0,0,.08);font-weight:600;">
+                                            <span>Notifications</span>
+                                            <a href="#" class="ir-bell-readall" style="font-size:11px;font-weight:500;">Mark all read</a>
+                                        </li>
+                                        <li class="ir-bell-list"><div style="padding:18px 12px;text-align:center;opacity:.6;font-size:12px;">Loading...</div></li>
+                                    </ul>
+                                </li>
+                                <?php endif;
                                 if ($this->session->userdata('role') == "Admin"): ?>
                                 <li class="dropdown user user-menu rx-manage-reg-li">
                                     <a href="<?php echo base_url()?>Register/manageRegisters" class="new-btn" data-bs-toggle="tooltip" data-bs-placement="bottom" data-bs-original-title="<?php echo lang('manage_registers'); ?>"
@@ -1238,6 +1255,7 @@ endif;
     <script src="<?php echo base_url(); ?>assets/plugins/slick-slider/slick.min.js?v=7.5"></script>
     <script src="<?php echo base_url(); ?>frequent_changing/js/new_ui_design.js?v=7.5"></script>
 <script src="<?php echo base_url(); ?>frequent_changing/js/rexlio_theme.js?v=7.6.9"></script>
+<script src="<?php echo base_url(); ?>frequent_changing/js/rexlio_notify.js?v=1.0.0"></script>
 </body>
 
 </html>

@@ -2893,6 +2893,22 @@ class Sale extends Cl_Controller {
         if ($this->db->trans_status() === FALSE) {
             $this->db->trans_rollback();
         } else {
+            /* The sale is committed. Staff alerts fire HERE, after the commit
+               and never inside it: a notification that throws must not be able
+               to flip _trans_status and roll back a paid sale.
+
+               The till re-posts this completion every 7 seconds until it gets
+               an answer, so the dedupe key is not optional - without it a slow
+               reply would alert the owner once per retry. */
+            irNotifyFire('sale_completed', array(
+                'ir_dedupe' => 'sale_completed:' . (isset($data['random_code']) && trim((string) $data['random_code']) !== ''
+                                    ? 'rc:' . $data['random_code'] : 'id:' . (int) $sales_id),
+                'sale_id'   => (int) $sales_id,
+                'sale_no'   => isset($sale_no) ? $sale_no : '',
+                'total'     => isset($data['total_payable']) ? $data['total_payable'] : 0,
+                'table'     => isset($order_details->table_name) ? $order_details->table_name : '-',
+                'outlet_id' => $this->session->userdata('outlet_id'),
+            ));
             $send_sms_status = isset($order_details->send_sms_status) && $order_details->send_sms_status?$order_details->send_sms_status:'';
             if($send_sms_status==1){
                 $customer = getCustomerData(trim_checker($order_details->customer_id));

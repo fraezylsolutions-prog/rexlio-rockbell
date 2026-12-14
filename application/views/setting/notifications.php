@@ -222,6 +222,49 @@ $heartbeat_mask  = $has_heartbeat ? irNotifyMaskSecret($general['heartbeat_url']
         <?php echo form_close(); ?>
     </div>
 
+    <!-- --------------------------------- 2b. this device, and test sends -->
+    <div class="box-wrapper">
+        <div class="table-box">
+            <div class="box-body">
+                <h5>This device, and test sends</h5>
+                <p class="text-muted" style="font-size:12.5px">
+                    A test obeys the switches above. If the master switch or the channel is off,
+                    the test says so rather than pretending to send - otherwise a test would tell
+                    you the module works while it is switched off.
+                </p>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                    <button type="button" class="btn btn-primary" onclick="irEnablePush()">
+                        Allow alerts on this device
+                    </button>
+                    <button type="button" class="btn btn-default ir-test" data-ch="inapp">Test the bell</button>
+                    <button type="button" class="btn btn-default ir-test" data-ch="push">Test push</button>
+                    <button type="button" class="btn btn-default ir-test" data-ch="email">Test email</button>
+                    <span class="ir-test-out" style="font-size:12px;"></span>
+                </div>
+                <p class="text-muted" style="font-size:12px;margin-top:8px;">
+                    Push needs HTTPS and must be allowed once per browser, on each till or phone.
+                    Tests go to the account you are signed in as.
+                </p>
+            </div>
+        </div>
+    </div>
+    <script>
+    document.querySelectorAll('.ir-test').forEach(function (b) {
+        b.addEventListener('click', function () {
+            var out = document.querySelector('.ir-test-out');
+            out.textContent = 'sending...'; out.style.color = '';
+            fetch('<?php echo base_url(); ?>notification/test_channel/' + b.dataset.ch,
+                  { credentials: 'same-origin' })
+              .then(function (r) { return r.json(); })
+              .then(function (d) {
+                  out.textContent = d.ok ? 'sent' : (d.error || 'failed');
+                  out.style.color = d.ok ? '#2e7d32' : '#c62828';
+              })
+              .catch(function (e) { out.textContent = e.message; out.style.color = '#c62828'; });
+        });
+    });
+    </script>
+
     <!-- ------------------------------------------------ 3. SMS provider -->
     <div class="box-wrapper">
         <?php echo form_open(base_url() . 'setting/notifications'); ?>

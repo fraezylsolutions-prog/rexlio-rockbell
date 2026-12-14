@@ -112,8 +112,23 @@ if (!function_exists('irNotifyEnqueue')) {
         /* In test mode every message goes to one address, and the row keeps BOTH
            so a test proves the routing as well as the sending. */
         $test = !empty($s['test_mode']);
-        $actual = $test ? trim((string) $s['test_recipient']) : $to;
-        if ($test && $actual === '') { return 0; }   /* test mode with nowhere to send */
+
+        /* INTERNAL CHANNELS ARE NOT REDIRECTED BY TEST MODE.
+
+           Test mode exists to stop a half-configured install contacting the
+           venue's CUSTOMERS. The bell and browser push cannot reach a customer:
+           they are delivered to a tbl_users row, inside Rexlio, to staff who
+           are already signed in. Redirecting them to a single test address is
+           meaningless - a user id is not an address - and suppressing them when
+           no test address is set made the whole module untestable: the
+           documented first-live-test procedure is to switch one channel on with
+           test mode ON and watch it arrive, which could never happen.
+
+           The row is still stamped test_mode = 1, so the screen and the log
+           still say plainly that this was a test. */
+        $internal = in_array($channel, array('inapp', 'push'), TRUE);
+        $actual = ($test && !$internal) ? trim((string) $s['test_recipient']) : $to;
+        if ($test && !$internal && $actual === '') { return 0; }   /* test mode with nowhere to send */
 
         $CI = &get_instance();
 
@@ -340,6 +355,12 @@ if (!function_exists('irNotifyEvents')) {
                 'short' => 'Rexlio: order {sale_no} placed at {outlet}, N{total}, by {user}.',
                 'long' => "Order {sale_no} has been placed.\n\nOutlet: {outlet}\nTable: {table}\nTotal: N{total}\nTaken by: {user}\nTime: {when}\n",
             ),
+            'sale_completed' => array(
+                'label' => 'Sale completed (paid)',
+                'subject' => 'Sale {sale_no} completed - N{total}',
+                'short' => 'Rexlio: sale {sale_no} completed at {outlet}, N{total}, by {user}.',
+                'long' => "A sale has been completed and paid.\n\nSale: {sale_no}\nOutlet: {outlet}\nTable: {table}\nTotal: N{total}\nTaken by: {user}\nTime: {when}\n",
+            ),
             'order_cancelled' => array(
                 'label' => 'Order cancelled',
                 'subject' => 'Order {sale_no} CANCELLED',
@@ -426,7 +447,15 @@ if (!function_exists('irNotifyRecipientsFor')) {
      */
     function irNotifyRecipientsFor($rule_id, $channel, $tier = NULL) {
         $CI = &get_instance();
-        $field = in_array($channel, array('sms', 'whatsapp', 'voice'), TRUE) ? 'phone' : 'email_address';
+        /* inapp and push deliver to a PERSON, not an address: a bell row and a
+           browser subscription are both keyed to tbl_users.id. */
+        if (in_array($channel, array('inapp', 'push'), TRUE)) {
+            $field = 'id';
+        } elseif (in_array($channel, array('sms', 'whatsapp', 'voice'), TRUE)) {
+            $field = 'phone';
+        } else {
+            $field = 'email_address';
+        }
         $out = array();
 
         /* N5(b): $tier NULL means every tier at once, which is what a rule with
@@ -444,12 +473,35 @@ if (!function_exists('irNotifyRecipientsFor')) {
         foreach ($rows->result() as $r) {
             if ($r->recipient_type === 'fixed') {
                 $v = trim((string) $r->recipient_value);
-                if ($v !== '') { $out[] = $v; }
+                if ($v === '') { continue; }
+                /* A typed address cannot ring a bell or wake a browser. Look the
+                   person up by it; if nobody matches, drop it rather than queue a
+                   row addressed to an email that the in-app driver will reject. */
+                if ($field === 'id') {
+                    $byaddr = @$CI->db->query("SELECT id FROM tbl_users
+                                                 WHERE (email_address = " . $CI->db->escape($v)
+                                                 . " OR phone = " . $CI->db->escape($v) . ")
+                                                   AND del_status = 'Live' AND active_status = 'Active'");
+                    if ($byaddr) { foreach ($byaddr->result() as $u) { $out[] = $u->id; } }
+                    continue;
+                }
+                $out[] = $v;
                 continue;
             }
-            $where = ($r->recipient_type === 'role')
-                   ? 'role_id = ' . (int) $r->recipient_value
-                   : 'id = ' . (int) $r->recipient_value;
+            if ($r->recipient_type === 'perm') {
+                /* "anyone who may see this screen". The access id is what the
+                   menu itself is gated on, so the alert list can never drift
+                   away from who actually has the page. */
+                $aid = (int) irAccessModuleId((string) $r->recipient_value);
+                if ($aid <= 0) { continue; }
+                $where = 'role_id IN (SELECT role_id FROM tbl_role_access
+                                        WHERE del_status = \'Live\'
+                                          AND (access_child_id = ' . $aid . ' OR access_parent_id = ' . $aid . '))';
+            } else {
+                $where = ($r->recipient_type === 'role')
+                       ? 'role_id = ' . (int) $r->recipient_value
+                       : 'id = ' . (int) $r->recipient_value;
+            }
             $q = @$CI->db->query("SELECT `$field` AS v FROM tbl_users
                                    WHERE $where AND del_status = 'Live' AND active_status = 'Active'");
             if (!$q) { continue; }
@@ -811,7 +863,9 @@ if (!function_exists('irNotifyParseRecipients')) {
         foreach (preg_split('/[,;\r\n]+/', (string) $raw) as $one) {
             $one = trim($one);
             if ($one === '') { continue; }
-            if (preg_match('/^role\s*:\s*(\d+)$/i', $one, $m)) {
+            if (preg_match('/^perm\s*:\s*([a-z0-9_\-]+)$/i', $one, $m)) {
+                $out[] = array('recipient_type' => 'perm', 'recipient_value' => strtolower($m[1]));
+            } elseif (preg_match('/^role\s*:\s*(\d+)$/i', $one, $m)) {
                 $out[] = array('recipient_type' => 'role', 'recipient_value' => $m[1]);
             } elseif (preg_match('/^user\s*:\s*(\d+)$/i', $one, $m)) {
                 $out[] = array('recipient_type' => 'user', 'recipient_value' => $m[1]);
@@ -1179,7 +1233,7 @@ if (!function_exists('irNotifyNow')) {
      *
      * One clock for the whole module, and it is the clock on the venue's wall.
      * Anything comparing a STORED value against this must parse it through
-     * irNotifyStamp(), not strtotime(), for the same reason.
+     * irNotifyNow(), not strtotime(), for the same reason.
      */
     function irNotifyNow($offset_seconds = 0) {
         return irNotifyVenueNow('Y-m-d H:i:s', $offset_seconds);
@@ -1684,5 +1738,292 @@ if (!function_exists('irNotifyRunDigests')) {
           }
         }
         return $raised;
+    }
+}
+
+/* =============================================================================
+   IN-APP AND BROWSER PUSH (2026-12-14)
+
+   Both are resolved by name: irNotifyDriver('inapp') looks for
+   irNotifyDriverInapp, so nothing in the dispatcher needed changing. Both
+   obey the master switch and their own channel switch through
+   irNotifyChannelOn(), exactly like email and SMS.
+   ============================================================================= */
+
+if (!function_exists('irNotifyB64u')) {
+    /** base64url, no padding - what VAPID and the Web Push spec use throughout. */
+    function irNotifyB64u($bin) {
+        return rtrim(strtr(base64_encode($bin), '+/', '-_'), '=');
+    }
+}
+
+if (!function_exists('irNotifyDriverInapp')) {
+    /**
+     * The bell inside Rexlio. actual_recipient is a tbl_users.id for this
+     * channel - see irNotifyRecipientsFor, which resolves to the id column for
+     * inapp and push instead of an address.
+     *
+     * One row per person, not per event: each manager reads and dismisses
+     * their own copy, so a shared row would let the first reader silence
+     * everybody else's bell.
+     */
+    function irNotifyDriverInapp($row) {
+        $CI = &get_instance();
+        $uid = (int) trim((string) $row->actual_recipient);
+        if ($uid <= 0) {
+            return array('ok' => FALSE, 'error' => 'in-app needs a user id, got: ' . $row->actual_recipient);
+        }
+        /* A bell row for a user who no longer exists is litter nobody can clear. */
+        $u = $CI->db->query("SELECT id FROM tbl_users WHERE id = " . $uid
+                          . " AND del_status = 'Live' AND active_status = 'Active'")->row();
+        if (!$u) { return array('ok' => FALSE, 'error' => 'no live active user with id ' . $uid); }
+
+        $title = trim((string) $row->subject);
+        if ($title === '') { $title = 'Rexlio notification'; }
+
+        $ok = $CI->db->insert('tbl_notification_inapp', array(
+            'outbox_id'   => isset($row->id) ? (int) $row->id : NULL,
+            'user_id'     => $uid,
+            'event_key'   => (string) $row->event_key,
+            'title'       => substr($title, 0, 190),
+            'body'        => (string) $row->body,
+            'url'         => irNotifyInappUrl($row),
+            'is_read'     => 0,
+            'is_critical' => isset($row->is_critical) ? (int) $row->is_critical : 0,
+            'test_mode'   => isset($row->test_mode) ? (int) $row->test_mode : 0,
+            'outlet_id'   => isset($row->outlet_id) ? (int) $row->outlet_id : 0,
+            'company_id'  => isset($row->company_id) ? (int) $row->company_id : 0,
+            'created_at'  => irNotifyNow(),
+        ));
+        if (!$ok) { return array('ok' => FALSE, 'error' => 'could not write the bell row'); }
+
+        /* The bell is now the trigger for push: a tickle tells the browser to
+           come and read what was just written, so the two channels never
+           disagree about what the alert said. */
+        return array('ok' => TRUE, 'error' => '');
+    }
+}
+
+if (!function_exists('irNotifyInappUrl')) {
+    /** Where clicking a bell item should land, by event. Relative to base_url. */
+    function irNotifyInappUrl($row) {
+        switch ((string) $row->event_key) {
+            case 'order_placed':
+            case 'order_cancelled':
+            case 'order_deleted':
+            case 'sale_completed':   return 'sale/sales';
+            case 'low_stock':        return 'inventory/stocks';
+            case 'register_closed':
+            case 'register_force_closed': return 'register/registers';
+            case 'hotel_check_in':
+            case 'hotel_check_out':
+            case 'hotel_room_dirty': return 'hotel/bookings';
+            case 'day_end_summary':  return 'report/saleReports';
+        }
+        return NULL;
+    }
+}
+
+if (!function_exists('irNotifyVapid')) {
+    /**
+     * The VAPID key pair, generated once and kept in the notify_push module
+     * settings. The PUBLIC half goes to the browser; the private half signs the
+     * request that asks the browser vendor to wake the device.
+     *
+     * Generated here rather than asked for: these are not provider credentials
+     * the client types in, they are this installation's own identity, and a
+     * person pasting them by hand is a person pasting a private key into chat.
+     */
+    function irNotifyVapid() {
+        $CI = &get_instance();
+        $row = $CI->db->query("SELECT settings FROM tbl_modules WHERE module_key = 'notify_push'")->row();
+        $cfg = ($row && $row->settings) ? json_decode($row->settings, TRUE) : array();
+        if (!is_array($cfg)) { $cfg = array(); }
+
+        if (!empty($cfg['vapid_private']) && !empty($cfg['vapid_public'])) {
+            return $cfg;
+        }
+
+        $args = array(
+            'curve_name'       => 'prime256v1',
+            'private_key_type' => OPENSSL_KEYTYPE_EC,
+        );
+        $res = @openssl_pkey_new($args);
+
+        /* Windows/CLI has no OPENSSL_CONF set, and openssl then refuses to
+           generate anything with "configuration file routines::no such file".
+           Linux hosting does not need this; the cron-run worker on a Windows
+           development box does, and a channel that works under Apache and not
+           under cron is the kind of fault nobody finds until it matters. */
+        if (!$res) {
+            foreach (array(
+                getenv('OPENSSL_CONF'),
+                'C:/wamp64/bin/php/php' . PHP_VERSION . '/extras/ssl/openssl.cnf',
+                dirname(PHP_BINARY) . '/extras/ssl/openssl.cnf',
+                '/etc/ssl/openssl.cnf',
+                '/etc/pki/tls/openssl.cnf',
+            ) as $cnf) {
+                if ($cnf && is_file($cnf)) {
+                    $try = $args; $try['config'] = $cnf;
+                    $res = @openssl_pkey_new($try);
+                    if ($res) { $args = $try; break; }
+                }
+            }
+        }
+        if (!$res) {
+            @irNotifyLog('push: openssl could not generate a key pair - ' . openssl_error_string());
+            return array();
+        }
+        $pem = '';
+        if (!@openssl_pkey_export($res, $pem, NULL, $args)) { return array(); }
+        $d = @openssl_pkey_get_details($res);
+        if (!$d || !isset($d['ec']['x'], $d['ec']['y'])) { return array(); }
+
+        /* Uncompressed point: 0x04 || X(32) || Y(32). Both halves are
+           left-padded - openssl drops leading zero bytes and a 31-byte X would
+           make every signature we send invalid, intermittently. */
+        $pub = "\x04" . str_pad($d['ec']['x'], 32, "\0", STR_PAD_LEFT)
+                      . str_pad($d['ec']['y'], 32, "\0", STR_PAD_LEFT);
+
+        $cfg['vapid_public']  = irNotifyB64u($pub);
+        $cfg['vapid_private'] = $pem;
+        $cfg['vapid_made_at'] = irNotifyNow();
+
+        $CI->db->where('module_key', 'notify_push')
+               ->update('tbl_modules', array('settings' => json_encode($cfg)));
+        @irNotifyLog('push: generated a new VAPID key pair');
+        return $cfg;
+    }
+}
+
+if (!function_exists('irNotifyVapidJwt')) {
+    /** A signed ES256 token proving this server is who it says it is, per origin. */
+    function irNotifyVapidJwt($endpoint, $cfg) {
+        $parts = parse_url($endpoint);
+        if (empty($parts['scheme']) || empty($parts['host'])) { return ''; }
+        $aud = $parts['scheme'] . '://' . $parts['host'];
+
+        $sub = 'mailto:' . (!empty($cfg['contact']) ? $cfg['contact'] : 'admin@' . (isset($_SERVER['HTTP_HOST']) ? $_SERVER['HTTP_HOST'] : 'rexlio.local'));
+        $head = irNotifyB64u(json_encode(array('typ' => 'JWT', 'alg' => 'ES256')));
+        $body = irNotifyB64u(json_encode(array('aud' => $aud, 'exp' => time() + 43200, 'sub' => $sub)));
+        $input = $head . '.' . $body;
+
+        $der = '';
+        $pk = @openssl_pkey_get_private($cfg['vapid_private']);
+        if (!$pk || !@openssl_sign($input, $der, $pk, OPENSSL_ALGO_SHA256)) { return ''; }
+
+        /* openssl hands back a DER SEQUENCE of two INTEGERs; JWS wants the raw
+           R||S, 32 bytes each. Skipping this conversion is the classic Web Push
+           bug: every request comes back 401 with no explanation. */
+        $raw = irNotifyDerToRaw($der);
+        if ($raw === '') { return ''; }
+        return $input . '.' . irNotifyB64u($raw);
+    }
+}
+
+if (!function_exists('irNotifyDerToRaw')) {
+    /** DER SEQUENCE{INTEGER r, INTEGER s} -> r||s, 32 bytes each. */
+    function irNotifyDerToRaw($der) {
+        $o = 0;
+        if (!isset($der[0]) || ord($der[$o++]) !== 0x30) { return ''; }
+        $len = ord($der[$o++]);
+        if ($len & 0x80) { $o += ($len & 0x7f); }   /* long form length */
+        $out = '';
+        for ($i = 0; $i < 2; $i++) {
+            if (!isset($der[$o]) || ord($der[$o++]) !== 0x02) { return ''; }
+            $n = ord($der[$o++]);
+            $v = substr($der, $o, $n);
+            $o += $n;
+            $v = ltrim($v, "\0");                    /* drop DER's sign byte */
+            if (strlen($v) > 32) { return ''; }
+            $out .= str_pad($v, 32, "\0", STR_PAD_LEFT);
+        }
+        return (strlen($out) === 64) ? $out : '';
+    }
+}
+
+if (!function_exists('irNotifyDriverPush')) {
+    /**
+     * Browser push. actual_recipient is a tbl_users.id, like inapp.
+     *
+     * This sends a TICKLE - a push with no payload. The service worker wakes,
+     * fetches the unread bell items over the session it already has, and shows
+     * them. That is a deliberate choice: carrying the text in the push itself
+     * requires encrypting every message to each browser's own key, and a bar
+     * takings figure would then sit, encrypted but complete, on Google's and
+     * Mozilla's relay servers. The tickle puts nothing on them at all.
+     *
+     * One person can have several browsers. A till and a phone are two rows,
+     * and each is retired on its own when the vendor says it is gone.
+     */
+    function irNotifyDriverPush($row) {
+        $CI  = &get_instance();
+        $uid = (int) trim((string) $row->actual_recipient);
+        if ($uid <= 0) {
+            return array('ok' => FALSE, 'error' => 'push needs a user id, got: ' . $row->actual_recipient);
+        }
+
+        $cfg = irNotifyVapid();
+        if (empty($cfg['vapid_private'])) {
+            return array('ok' => FALSE, 'error' => 'no VAPID key pair - push cannot identify this server');
+        }
+
+        $subs = $CI->db->query("SELECT id, endpoint FROM tbl_push_subscriptions
+                                 WHERE user_id = " . $uid . " AND del_status = 'Live'")->result();
+        if (!$subs) {
+            return array('ok' => FALSE, 'error' => 'user ' . $uid . ' has not allowed notifications in any browser yet');
+        }
+
+        $sent = 0; $errs = array();
+        foreach ($subs as $s) {
+            $jwt = irNotifyVapidJwt($s->endpoint, $cfg);
+            if ($jwt === '') { $errs[] = 'could not sign for ' . parse_url($s->endpoint, PHP_URL_HOST); continue; }
+
+            $ch = curl_init($s->endpoint);
+            curl_setopt_array($ch, array(
+                CURLOPT_POST           => TRUE,
+                CURLOPT_POSTFIELDS     => '',
+                CURLOPT_RETURNTRANSFER => TRUE,
+                CURLOPT_CONNECTTIMEOUT => 5,
+                CURLOPT_TIMEOUT        => 10,
+                CURLOPT_HTTPHEADER     => array(
+                    'TTL: 86400',
+                    'Content-Length: 0',
+                    'Urgency: ' . (!empty($row->is_critical) ? 'high' : 'normal'),
+                    'Authorization: vapid t=' . $jwt . ', k=' . $cfg['vapid_public'],
+                ),
+            ));
+            $resp = curl_exec($ch);
+            $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $cerr = curl_error($ch);
+            curl_close($ch);
+
+            if ($code >= 200 && $code < 300) {
+                $sent++;
+                $CI->db->where('id', $s->id)->update('tbl_push_subscriptions', array(
+                    'last_ok_at' => irNotifyNow(), 'fail_count' => 0, 'last_error' => NULL));
+                continue;
+            }
+
+            /* 404 and 410 are the vendor saying this browser is gone for good.
+               Retrying it for ever is how a push queue silently fills up. */
+            if ($code === 404 || $code === 410) {
+                $CI->db->where('id', $s->id)->update('tbl_push_subscriptions', array(
+                    'del_status' => 'Deleted',
+                    'last_error' => 'retired by the browser vendor (HTTP ' . $code . ')'));
+                $errs[] = 'one browser has unsubscribed (HTTP ' . $code . ')';
+                continue;
+            }
+
+            $msg = substr(($cerr !== '' ? $cerr : 'HTTP ' . $code . ' ' . (string) $resp), 0, 240);
+            $CI->db->query("UPDATE tbl_push_subscriptions SET fail_count = fail_count + 1, last_error = "
+                           . $CI->db->escape($msg) . " WHERE id = " . (int) $s->id);
+            $errs[] = $msg;
+        }
+
+        if ($sent > 0) {
+            return array('ok' => TRUE, 'error' => $errs ? 'some browsers failed: ' . implode('; ', $errs) : '');
+        }
+        return array('ok' => FALSE, 'error' => implode('; ', $errs));
     }
 }

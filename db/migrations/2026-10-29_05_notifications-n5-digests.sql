@@ -39,6 +39,14 @@ PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
 SELECT CASE WHEN
     (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
        AND TABLE_NAME='tbl_outlets' AND COLUMN_NAME='eod_closing_time'
-       AND IS_NULLABLE='YES' AND COLUMN_DEFAULT IS NULL) = 1
+       AND IS_NULLABLE='YES'
+       /* MariaDB reports the STRING 'NULL' here where MySQL reports a real
+          SQL NULL, for a nullable column with no default. Checking only for
+          IS NULL passes on a MySQL development box and FAILS on a MariaDB
+          host - which is exactly what happened on goloviana.fraezyl.com
+          (MariaDB 11.4.13) on 2026-12-14: the column had been added
+          correctly and the deploy stopped anyway, because only the
+          self-check was wrong. */
+       AND (COLUMN_DEFAULT IS NULL OR COLUMN_DEFAULT = 'NULL')) = 1
     AND (SELECT COUNT(*) FROM tbl_outlets WHERE eod_closing_time IS NOT NULL) = 0
   THEN 'PASS' ELSE 'FAIL' END AS result;

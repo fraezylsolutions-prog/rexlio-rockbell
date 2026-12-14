@@ -257,3 +257,61 @@ excluded `tests/`; that list did not, so the first deploy copied the whole
 test harness to the docroot. Nothing was reachable - the `.htaccess`
 hardening in the same deploy returns 404 for `/tests/` - but the files are
 still sitting there. Both lists must be kept in step.
+
+## Finishing the setup: the cron and SMTP (2026-12-14)
+
+Two things cannot be done from this side. Both are on goloviana.fraezyl.com.
+
+### 1. The worker cron
+
+cPanel > Advanced > Cron Jobs. Common Settings: "Once Per Minute". Command:
+
+    RTD_CLI_HOST=goloviana.fraezyl.com RTD_CLI_PATH=/ /usr/local/bin/php /home/citytjgo/goloviana.fraezyl.com/cli.php notification_worker run >/dev/null 2>&1
+
+And a second, Once Per Hour, for the digests:
+
+    RTD_CLI_HOST=goloviana.fraezyl.com RTD_CLI_PATH=/ /usr/local/bin/php /home/citytjgo/goloviana.fraezyl.com/cli.php notification_worker digests >/dev/null 2>&1
+
+Do NOT edit the crontab over SSH with `crontab <file>`: that replaces the whole
+file, and this account already has two entries that matter (a Softaculous backup
+and the auditrexsuite scheduler). Add through the cPanel form, which appends.
+
+If the host refuses once-a-minute, `*/2` or `*/5` is fine - it only sets how
+long an alert can sit before it is sent.
+
+### 2. SMTP
+
+The screen is Settings > Email (frontend/emailSetting). It currently holds the
+vendor's demo values - username `yyyyyy`, sender `yyyyyy@doorsoft.co` - which is
+why both the 30 Oct and 14 Dec test sends came back "the mail server refused the
+message". It was never configured; nothing broke.
+
+Use a mailbox on the domain rather than Gmail. Checked today:
+
+  - `mail.goloviana.fraezyl.com` DOES NOT RESOLVE on this account. The usual
+    cPanel convention is not available here; do not put it in the host field.
+  - `business126.web-hosting.com` answers on both 465 and 587 (Exim 4.100.3).
+    This is the host to use.
+  - `smtp.gmail.com:465` answers, so Gmail is possible, but it needs 2-Step
+    Verification plus a 16-character App Password, a free account is capped
+    around 500 a day and gets blocked when it looks like bulk, and mail sent
+    "from" the venue through a Gmail account lands in spam more often than mail
+    sent from the domain itself.
+
+Create the mailbox first in cPanel > Email Accounts, e.g.
+alerts@goloviana.fraezyl.com, then fill in:
+
+    Enable Status   SMTP
+    Sender Email    alerts@goloviana.fraezyl.com
+    SMTPHost        business126.web-hosting.com
+    PortAddress     465
+    Username        alerts@goloviana.fraezyl.com   (the FULL address, not "alerts")
+    Password        the mailbox password
+
+Then Settings > Notifications > send a test email. It should arrive within a
+minute of the cron being in place; without the cron it will sit as pending.
+
+WARNING, and it is the vendor's design, not ours: the Password field on that
+screen is `type="text"`. The password is shown in clear to anyone looking at the
+monitor, and stored unencrypted in tbl_companies.email_settings. Give the
+mailbox its own password and do not reuse one from anywhere else.

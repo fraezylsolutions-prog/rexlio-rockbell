@@ -8,3 +8,42 @@ RewriteRule ^(.*)$ index.php?/$1 [L]
 # rendered, but anything that trusts the header (downloads, some proxies,
 # an <img> served cross-origin) would not. .jfif is plain JPEG data.
 AddType image/jpeg .jfif
+
+# -----------------------------------------------------------------------------
+# Folders that must never be on the web.
+#
+# Found publicly downloadable on goloviana.fraezyl.com, 2026-12-14:
+#   /db/migrations/   - a directory listing of 14 migration files, i.e. the
+#                       whole schema as DDL
+#   /doc/             - a directory listing of the internal project docs:
+#                       deployment procedure, status reports, roadmap, the
+#                       hotel go-live notes and a task tracker spreadsheet
+# Checked at the same time: no passwords, keys or tokens were in any of them -
+# the only credential-shaped lines are placeholder examples like
+# "mysql -u <user> -p <livedb>". So this is disclosure, not a leak, and nothing
+# needs rotating. It still has no business being served.
+#
+# They are excluded from the deploy (.cpanel.yml, and the Deployment Manager's
+# own exclude list), but rsync is deliberately called WITHOUT --delete, so files
+# that reached the docroot before those exclusions existed have sat there ever
+# since. Excluding a folder from future copies does not remove the copy already
+# on the server.
+#
+# RedirectMatch is used rather than <Directory> or "Require all denied": this
+# runs in .htaccess, where only FileInfo-class directives are certain to be
+# permitted, and the RewriteRule above already proves FileInfo is allowed on
+# this host. A directive the host will not permit makes Apache return 500 for
+# EVERY request, which on a trading venue is worse than the disclosure.
+RedirectMatch 404 ^/(db|doc|tests)(/|$)
+# Loose documents and dumps anywhere in the tree, for the same reason.
+RedirectMatch 404 \.(md|sql|xlsx?|bak|sh)$
+
+# Directory listings. Lower severity than the above - /uploads/ and /images/
+# hold pictures that are public anyway - but a listing hands over every
+# filename, including ones nobody linked.
+#
+# THIS IS THE ONE LINE TO DELETE IF THE SITE RETURNS 500 AFTER A DEPLOY:
+# "Options" needs AllowOverride Options or All. cPanel grants it in practice,
+# but it is the only directive here that is not FileInfo-class, so if anything
+# in this file breaks the site, it is this.
+Options -Indexes

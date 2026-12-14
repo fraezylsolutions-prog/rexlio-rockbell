@@ -123,4 +123,9 @@ UNION ALL
 SELECT '2026-10-29_05_notifications-n5-digests', CASE WHEN
     (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
           AND TABLE_NAME='tbl_outlets' AND COLUMN_NAME='eod_closing_time') = 1
+  THEN 'APPLIED' ELSE 'MISSING' END
+UNION ALL
+SELECT '2026-12-14_06_notifications-inapp-push', CASE WHEN
+    (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
+          AND TABLE_NAME IN ('tbl_notification_inapp','tbl_push_subscriptions')) = 2
   THEN 'APPLIED' ELSE 'MISSING' END;

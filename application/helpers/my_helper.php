@@ -5276,8 +5276,8 @@ if (!function_exists('irModuleRegistry')) {
             'notify_inapp' => array(
                 'label' => 'module_notify_inapp', 'desc' => 'module_notify_inapp_desc',
                 'kind' => 'switch',
-                'migration' => 'db/migrations/2026-10-29_01_notifications-n1.sql',
-                'tables' => array('tbl_notification_outbox'),
+                'migration' => 'db/migrations/2026-12-14_06_notifications-inapp-push.sql',
+                'tables' => array('tbl_notification_outbox', 'tbl_notification_inapp'),
             ),
             'notify_email' => array(
                 'label' => 'module_notify_email', 'desc' => 'module_notify_email_desc',
@@ -5306,8 +5306,8 @@ if (!function_exists('irModuleRegistry')) {
             'notify_push' => array(
                 'label' => 'module_notify_push', 'desc' => 'module_notify_push_desc',
                 'kind' => 'switch',
-                'migration' => 'db/migrations/2026-10-29_01_notifications-n1.sql',
-                'tables' => array('tbl_notification_outbox'),
+                'migration' => 'db/migrations/2026-12-14_06_notifications-inapp-push.sql',
+                'tables' => array('tbl_notification_outbox', 'tbl_push_subscriptions'),
             ),
             'waiter_auto_logout' => array(
                 'label' => 'module_waiter_auto_logout', 'desc' => 'module_waiter_auto_logout_desc',

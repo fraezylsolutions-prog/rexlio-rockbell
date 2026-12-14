@@ -5328,7 +5328,19 @@ if (!function_exists('irModuleRows')) {
      */
     function irModuleRows($reset = FALSE) {
         static $rows = NULL;
-        if ($reset) { $rows = NULL; return array(); }
+        /* $reset drops the cache and then RE-READS, rather than returning an
+           empty array and leaving the caller to ask again.
+
+           It used to return array(). Setting.php:1093 did
+           $data['rows'] = irModuleRows(TRUE) - meaning "give me fresh rows" -
+           and got nothing, so EVERY switch on the Notifications screen rendered
+           "Not installed - apply its database migration first" even with all
+           seven rows present and the module working. The sibling
+           irNotifySettings(TRUE) resets and returns the settings, so the two
+           read identically at a call site and behaved in opposite ways.
+           Returning the rows makes the mistake impossible to make again; the
+           two call sites that use this as a bare statement are unaffected. */
+        if ($reset) { $rows = NULL; }
         if ($rows !== NULL) { return $rows; }
         $rows = array();
         $CI = &get_instance();

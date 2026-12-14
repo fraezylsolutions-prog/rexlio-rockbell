@@ -79,7 +79,7 @@
     <link rel="manifest" href="<?php echo base_url(); ?>manifest.webmanifest">
     <meta name="theme-color" content="#4C8DFF">
     <?php /* iOS ignores the manifest icons and reads these instead. */ ?>
-    <link rel="apple-touch-icon" href="<?php echo base_url(); ?>images/pwa-192.png">
+    <link rel="apple-touch-icon" href="<?php echo base_url(); ?>assets/pwa/pwa-192.png">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="Rexlio">

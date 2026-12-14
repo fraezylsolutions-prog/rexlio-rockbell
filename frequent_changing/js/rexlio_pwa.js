@@ -45,7 +45,7 @@
         d.setAttribute('role', 'dialog');
         d.setAttribute('aria-label', 'Install Rexlio');
         d.innerHTML =
-            '<img src="' + BASE + 'images/pwa-192.png" alt="" width="40" height="40" style="border-radius:8px;flex:0 0 auto">' +
+            '<img src="' + BASE + 'assets/pwa/pwa-192.png" alt="" width="40" height="40" style="border-radius:8px;flex:0 0 auto">' +
             '<div style="flex:1 1 auto;min-width:0">' +
               '<div style="font-weight:600;font-size:13.5px">' + opts.title + '</div>' +
               '<div style="font-size:12px;opacity:.75;margin-top:1px">' + opts.body + '</div>' +

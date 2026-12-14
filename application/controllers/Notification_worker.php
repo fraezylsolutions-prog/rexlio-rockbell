@@ -82,64 +82,20 @@ class Notification_worker extends CI_Controller {
 
         $sent = 0; $failed = 0; $held = 0; $skipped = 0;
         foreach ($rows as $row) {
-            /* A channel switched off AFTER something was queued holds its
-               messages rather than sending them. Switching a channel off should
-               stop messages going out, including the ones already waiting. */
-            if (!irNotifyChannelOn($row->channel)) {
-                $this->mark($row->id, array(
-                    'status' => 'held',
-                    'last_error' => 'channel ' . $row->channel . ' is switched off',
-                ));
-                $held++;
-                continue;
+            /* One row, one place. This loop used to hold the attempt
+               counting, the backoff and every status write itself; it now
+               shares irNotifySendRow() with irNotifyFire(), which delivers
+               the bell the moment an event fires instead of leaving it to
+               wait for the next tick of a five-minute cron. Two copies of
+               this would have drifted apart the first time either moved. */
+            switch (irNotifySendRow($row)) {
+                case 'sent':    $sent++;    break;
+                case 'failed':  $failed++;  break;
+                case 'held':    $held++;    break;
+                case 'skipped': $skipped++; break;
+                /* 'retry' is counted in none of them, as before: the row is
+                   still pending and will be tried again. */
             }
-
-            $driver = irNotifyDriver($row->channel);
-            if ($driver === NULL) {
-                /* left pending on purpose - see irNotifyDriver() */
-                $skipped++;
-                continue;
-            }
-
-            $attempt = (int) $row->attempts + 1;
-            $result = call_user_func($driver, $row);
-
-            if (!empty($result['ok'])) {
-                $this->mark($row->id, array(
-                    'status' => 'sent', 'attempts' => $attempt,
-                    'sent_at' => irNotifyNow(), 'last_error' => NULL,
-                    'next_attempt_at' => NULL,
-                ));
-                $sent++;
-                irNotifyLog(sprintf('sent   #%d %s/%s to %s', $row->id, $row->event_key, $row->channel, $row->actual_recipient));
-                continue;
-            }
-
-            $error = isset($result['error']) ? $result['error'] : 'unknown error';
-            if ($attempt >= $max) {
-                $this->mark($row->id, array(
-                    'status' => 'failed', 'attempts' => $attempt,
-                    'last_error' => substr($error, 0, 480), 'next_attempt_at' => NULL,
-                ));
-                $failed++;
-                irNotifyLog(sprintf('FAILED #%d %s/%s after %d attempts: %s',
-                    $row->id, $row->event_key, $row->channel, $attempt, $error));
-                continue;
-            }
-
-            /* backoff: one entry per retry, the last one repeats */
-            $waits = $s['backoff_minutes'];
-            $wait = isset($waits[$attempt - 1]) ? (int) $waits[$attempt - 1] : (int) end($waits);
-            $this->mark($row->id, array(
-                'status' => 'pending', 'attempts' => $attempt,
-                'last_error' => substr($error, 0, 480),
-                /* irNotifyNow, not date(): this value is compared against the
-                   module's clock in the due query, and the two were an hour
-                   apart while one was PHP and the other MySQL NOW(). */
-                'next_attempt_at' => irNotifyNow($wait * 60),
-            ));
-            irNotifyLog(sprintf('retry  #%d %s/%s attempt %d, next in %dm: %s',
-                $row->id, $row->event_key, $row->channel, $attempt, $wait, $error));
         }
 
         $took = round(microtime(TRUE) - $started, 2);

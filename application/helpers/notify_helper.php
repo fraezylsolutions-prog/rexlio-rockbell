@@ -589,6 +589,9 @@ if (!function_exists('irNotifyFire')) {
             $ack_group = '';
             $ack_url   = '';
 
+                /* in-app rows, delivered inline at the end of this function */
+                $inapp_ids = array();
+
             foreach ($rules->result() as $rule) {
                 if (!irNotifyChannelOn($rule->channel)) { continue; }
                 $short = in_array($rule->channel, array('sms', 'whatsapp', 'voice'), TRUE);
@@ -627,7 +630,7 @@ if (!function_exists('irNotifyFire')) {
                 $tier   = $ladder ? 0 : NULL;
 
                 foreach (irNotifyRecipientsFor($rule->id, $rule->channel, $tier) as $to) {
-                    $queued += irNotifyEnqueue(array(
+                    $oid = irNotifyEnqueue(array(
                         'event_key' => $event_key,
                         'channel' => $rule->channel,
                         'rule_id' => $rule->id,
@@ -645,9 +648,25 @@ if (!function_exists('irNotifyFire')) {
                            on two channels, or to two people, is two messages */
                         'dedupe_key' => $dedupe_base === ''
                             ? '' : $dedupe_base . ':' . $rule->channel . ':' . $to,
-                    )) ? 1 : 0;
+                    ));
+                    if ($oid) {
+                        $queued++;
+                        if ($rule->channel === 'inapp') { $inapp_ids[] = $oid; }
+                    }
                 }
             }
+
+            /* The bell goes out NOW, not on the next cron tick. It is an insert
+               into a table on this same database: no provider to call, nothing to
+               rate-limit, so waiting buys nothing - and this host will not run a
+               cron more often than every five minutes. A bell that lights up five
+               minutes after a guest reaches the desk is not a bell.
+            
+               Only in-app. push, email, SMS and WhatsApp each call somebody else's
+               server, and a slow provider must never stand between a cashier and a
+               finished sale. Those stay with the worker, where a timeout is free. */
+            irNotifyDeliverNow($inapp_ids);
+
             return $queued;
         } catch (Throwable $e) {
             /* Swallowed on purpose. A sale must not fail because a notification
@@ -2025,5 +2044,128 @@ if (!function_exists('irNotifyDriverPush')) {
             return array('ok' => TRUE, 'error' => $errs ? 'some browsers failed: ' . implode('; ', $errs) : '');
         }
         return array('ok' => FALSE, 'error' => implode('; ', $errs));
+    }
+}
+
+/* ---------------------------------------------------------------------------
+   SENDING ONE ROW (2026-12-14)
+
+   Lifted out of Notification_worker::run() so that two different callers can
+   send a queued message without two copies of the attempt counting, the
+   backoff and the status writing. The second caller is irNotifyFire(), which
+   delivers the BELL the moment an event fires.
+
+   Why that matters here: Goloviana's host will not run a cron more often than
+   every five minutes, and a bell that lights up five minutes after a guest
+   walks up to the desk is not a bell. The in-app channel is a row in a table on
+   this same database - no provider to call, nothing to rate-limit - so making
+   it wait for a cron tick buys nothing at all.
+   --------------------------------------------------------------------------- */
+
+if (!function_exists('irNotifySendRow')) {
+    /**
+     * Send ONE outbox row and record the outcome.
+     *
+     * @param  object $row  a tbl_notification_outbox row
+     * @return string       sent | failed | retry | held | skipped
+     */
+    function irNotifySendRow($row) {
+        $CI  = &get_instance();
+        $s   = irNotifySettings();
+        $max = (int) $s['max_attempts'];
+
+        /* A channel switched off AFTER something was queued holds its messages
+           rather than sending them. Switching a channel off should stop messages
+           going out, including the ones already waiting. */
+        if (!irNotifyChannelOn($row->channel)) {
+            $CI->db->where('id', (int) $row->id)->update('tbl_notification_outbox', array(
+                'status'     => 'held',
+                'last_error' => 'channel ' . $row->channel . ' is switched off',
+            ));
+            return 'held';
+        }
+
+        $driver = irNotifyDriver($row->channel);
+        if ($driver === NULL) {
+            /* left pending on purpose - see irNotifyDriver() */
+            return 'skipped';
+        }
+
+        $attempt = (int) $row->attempts + 1;
+        $result  = call_user_func($driver, $row);
+
+        if (!empty($result['ok'])) {
+            $CI->db->where('id', (int) $row->id)->update('tbl_notification_outbox', array(
+                'status' => 'sent', 'attempts' => $attempt,
+                'sent_at' => irNotifyNow(), 'last_error' => NULL,
+                'next_attempt_at' => NULL,
+            ));
+            irNotifyLog(sprintf('sent   #%d %s/%s to %s',
+                $row->id, $row->event_key, $row->channel, $row->actual_recipient));
+            return 'sent';
+        }
+
+        $error = isset($result['error']) ? $result['error'] : 'unknown error';
+
+        if ($attempt >= $max) {
+            $CI->db->where('id', (int) $row->id)->update('tbl_notification_outbox', array(
+                'status' => 'failed', 'attempts' => $attempt,
+                'last_error' => substr($error, 0, 480), 'next_attempt_at' => NULL,
+            ));
+            irNotifyLog(sprintf('FAILED #%d %s/%s after %d attempts: %s',
+                $row->id, $row->event_key, $row->channel, $attempt, $error));
+            return 'failed';
+        }
+
+        /* backoff: one entry per retry, the last one repeats */
+        $waits = $s['backoff_minutes'];
+        $wait  = isset($waits[$attempt - 1]) ? (int) $waits[$attempt - 1] : (int) end($waits);
+        $CI->db->where('id', (int) $row->id)->update('tbl_notification_outbox', array(
+            'status' => 'pending', 'attempts' => $attempt,
+            'last_error' => substr($error, 0, 480),
+            /* irNotifyNow, not date(): this value is compared against the
+               module's clock in the due query, and the two were an hour apart
+               while one was PHP and the other MySQL NOW(). */
+            'next_attempt_at' => irNotifyNow($wait * 60),
+        ));
+        irNotifyLog(sprintf('retry  #%d %s/%s attempt %d, next in %dm: %s',
+            $row->id, $row->event_key, $row->channel, $attempt, $wait, $error));
+        return 'retry';
+    }
+}
+
+if (!function_exists('irNotifyDeliverNow')) {
+    /**
+     * Deliver specific outbox rows immediately, for channels that cost nothing
+     * to send. Only ever called with in-app rows.
+     *
+     * Each row is re-read with "AND status = 'pending'" rather than trusted.
+     * irNotifyEnqueue() returns the EXISTING row id when a dedupe key is already
+     * present, so without that condition a repeated fire would re-send a message
+     * that had already gone - and on a till a doubled alert is worse than a late
+     * one. It also keeps this from fighting the worker over the same row.
+     *
+     * @param  array $ids  outbox row ids
+     * @return int         how many were sent
+     */
+    function irNotifyDeliverNow($ids) {
+        if (!$ids) { return 0; }
+        $CI = &get_instance();
+        $done = 0;
+        foreach ($ids as $id) {
+            $id = (int) $id;
+            if ($id <= 0) { continue; }
+            try {
+                $row = $CI->db->query(
+                    "SELECT * FROM tbl_notification_outbox
+                      WHERE id = " . $id . " AND status = 'pending'")->row();
+                if ($row && irNotifySendRow($row) === 'sent') { $done++; }
+            } catch (Throwable $e) {
+                /* A bell must never be able to stop a check-in or a sale. The
+                   row stays pending and the worker picks it up. */
+                irNotifyLog('inline send failed for #' . $id . ': ' . $e->getMessage());
+            }
+        }
+        return $done;
     }
 }

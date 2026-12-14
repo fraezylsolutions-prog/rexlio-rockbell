@@ -196,6 +196,45 @@ class NotifyChannelProbe extends CI_Controller {
         $this->ok('irNotifyDriver resolves inapp', irNotifyDriver('inapp') === 'irNotifyDriverInapp');
         $this->ok('irNotifyDriver resolves push',  irNotifyDriver('push')  === 'irNotifyDriverPush');
 
+        /* ---- 13. the bell arrives WITHOUT the worker -------------------- */
+        /* The whole point of delivering in-app inline: this host will not run a
+           cron more often than every five minutes, and nothing below calls the
+           worker. If these fail, the bell is five minutes late. */
+        $this->wipe();
+        $this->switches(1, 1, 0, 0);
+        $this->rule('hotel_check_in', 'inapp', 'user', $uid);
+        $before = (int) $this->db->query("SELECT COUNT(*) n FROM tbl_notification_inapp")->row()->n;
+
+        $queued = irNotifyFire('hotel_check_in', array(
+            'ir_dedupe' => 'probe:inline:1',
+            'room' => '909', 'guest' => 'PROBE', 'outlet_id' => 0,
+        ));
+        $bell  = $this->db->query("SELECT * FROM tbl_notification_inapp ORDER BY id DESC LIMIT 1")->row();
+        $ob    = $this->db->query("SELECT status FROM tbl_notification_outbox ORDER BY id DESC LIMIT 1")->row();
+        $after = (int) $this->db->query("SELECT COUNT(*) n FROM tbl_notification_inapp")->row()->n;
+
+        $this->ok('firing an event queues an in-app alert', $queued >= 1, $queued);
+        $this->ok('THE BELL IS WRITTEN WITHOUT THE WORKER RUNNING',
+                  $after === $before + 1, $before . ' -> ' . $after);
+        $this->ok('the outbox row is already sent, not left pending',
+                  $ob && $ob->status === 'sent', $ob ? $ob->status : 'missing');
+        $this->ok('the alert carries the room it was fired with',
+                  $bell && strpos($bell->body, '909') !== FALSE, $bell ? $bell->title : 'missing');
+        $this->ok('it is delivered unread, so the badge can light up',
+                  $bell && (int) $bell->is_read === 0, $bell ? $bell->is_read : 'missing');
+
+        /* The same incident fired twice must not ring twice. irNotifyEnqueue
+           returns the EXISTING row id on a dedupe hit, so without the
+           status = pending guard in irNotifyDeliverNow this would re-send a row
+           that had already gone out. */
+        irNotifyFire('hotel_check_in', array(
+            'ir_dedupe' => 'probe:inline:1',
+            'room' => '909', 'guest' => 'PROBE', 'outlet_id' => 0,
+        ));
+        $twice = (int) $this->db->query("SELECT COUNT(*) n FROM tbl_notification_inapp")->row()->n;
+        $this->ok('the same incident fired twice does not ring the bell twice',
+                  $twice === $after, $after . ' -> ' . $twice);
+
         /* ---- leave it as we found it ------------------------------------ */
         $this->wipe();
         $this->switches(0, 0, 0, 0);
